@@ -1,0 +1,33 @@
+{
+  "name": "skol-ledger",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "worker": "esbuild lib/sim/sim.worker.ts --bundle --format=iife --platform=browser --target=es2022 --outfile=public/sim.worker.js",
+    "dev": "npm run worker && next dev --turbopack",
+    "build": "npm run worker && next build",
+    "start": "next start",
+    "seed": "tsx scripts/seed.ts",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "framer-motion": "^15.0.2",
+    "next": "15.5.29",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3",
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "esbuild": "^0.28.2",
+    "eslint": "^9",
+    "eslint-config-next": "15.5.29",
+    "tailwindcss": "^4",
+    "tsx": "^4.23.15",
+    "typescript": "^5"
+  }
+}

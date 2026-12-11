@@ -1,0 +1,158 @@
+import { Stat } from "@/components/Stat";
+import { games, metrics, pageData, simResults, standings, injuries as injuryRows, weatherNext } from "@/lib/data";
+import { ruleBrief } from "@/lib/scouting";
+import { pct, when } from "@/lib/format";
+import { logo } from "@/lib/teams";
+import { weatherFor } from "@/lib/weather";
+
+export const metadata = { title: "Thursday scouting" };
+export const dynamic = "force-dynamic";
+
+async function maybeAi(facts: string): Promise<string | null> {
+  const openai = process.env.OPENAI_API_KEY;
+  const anthropic = process.env.ANTHROPIC_API_KEY;
+  const system = "You write a short scouting note for a Vikings fan. Use only the facts given. Do not invent statistics, injuries, or quotes. Two short paragraphs: what the offense must do, what the defense must avoid.";
+  try {
+    if (openai) {
+      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${openai}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: process.env.OPENAI_MODEL || "gpt-4o-mini",
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: facts },
+          ],
+        }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const text = data.choices?.[0]?.message?.content;
+      return typeof text === "string" ? text : null;
+    }
+    if (anthropic) {
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "x-api-key": anthropic,
+          "anthropic-version": "2023-06-01",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model: process.env.ANTHROPIC_MODEL || "claude-3-5-haiku-latest",
+          max_tokens: 500,
+          system,
+          messages: [{ role: "user", content: facts }],
+        }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const text = (data.content || []).map((c: { text?: string }) => c.text || "").join("\n");
+      return text || null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export default async function ScoutingPage() {
+  const next = (await games()).find((g) => !g.completed && (g.home === "MIN" || g.away === "MIN"));
+  if (!next) return <p>No upcoming Vikings game is on the ESPN calendar.</p>;
+  const opp = next.home === "MIN" ? next.away : next.home;
+  const oppName = (await standings()).find((t) => t.abbr === opp)?.name || opp;
+  const mets = (await metrics()).teams;
+  const minM = mets.MIN;
+  const oppM = mets[opp];
+  const hurt = (await injuryRows()).filter((i) => (i.team === "MIN" || i.team === opp) && /out|doubt|question/i.test(i.status || ""));
+  const rem = (await simResults()).vikings_remaining_games.find((g) => g.week === next.week);
+  const lines = ruleBrief({
+    vikings: "Minnesota Vikings",
+    opponent: oppName,
+    game: next,
+    minWin: rem ? rem.vikings_win_prob : null,
+    minM,
+    oppM,
+    minRankOff: minM?.ranks?.off,
+    oppRankDef: oppM?.ranks?.def,
+    minRankDef: minM?.ranks?.def,
+    oppRankOff: oppM?.ranks?.off,
+    injuries: hurt.map((i) => `${i.team} ${i.player} (${i.status})`),
+  });
+  const ai = await maybeAi(lines.join("\n"));
+  const date = (next.date || "").slice(0, 10);
+  let weather = null as Awaited<ReturnType<typeof weatherFor>> | null;
+  try {
+    weather = await weatherFor(next.home, date);
+  } catch {
+    weather = null;
+  }
+  const cached = await weatherNext();
+  const page = await pageData();
+
+  return (
+    <div className="space-y-5">
+      <header className="glass p-5 md:p-7">
+        <p className="text-xs uppercase tracking-[0.18em] text-gold">Scouting report</p>
+        <h1 className="display mt-1 flex flex-wrap items-center gap-3 text-4xl">
+          <img src={logo(next.away)} alt="" width={40} height={40} />
+          {next.away} at {next.home}
+          <img src={logo(next.home)} alt="" width={40} height={40} />
+        </h1>
+        <p className="mt-2 text-muted">{next.detail || when(next.date)} · {next.venue}</p>
+        <div className="mt-4 flex flex-wrap gap-4">
+          <Stat id="spread" label="Line" value={next.lineDetail || "not posted"} abbr="MIN" />
+          <Stat id="total" label="Total" value={next.total ?? "—"} />
+          <Stat id="moneyline" label="Vikings ML" value={(next.home === "MIN" ? next.mlHome : next.mlAway) || "—"} />
+          <Stat id="model-prob" label="Model win%" value={rem ? pct(rem.vikings_win_prob * 100) : "—"} source={rem?.prob_source} />
+          <Stat id="model-prob" label="Host a game if they win" value={pct(page.sched[0]?.hostWin as number)} />
+        </div>
+      </header>
+
+      <section className="glass p-5">
+        <h2 className="display text-2xl">{ai ? "AI briefing" : "Rule-based briefing"}</h2>
+        <p className="mt-1 text-xs uppercase tracking-[0.14em] text-gold">
+          {ai ? "Generated by a model from the facts below. It was told not to add numbers." : "No AI key is set. These sentences are templates filled with the figures on this page."}
+        </p>
+        <div className="mt-3 space-y-3 text-sm leading-relaxed">
+          {ai
+            ? ai.split("\n").filter((p) => p.trim()).map((p) => <p key={p.slice(0, 24)}>{p}</p>)
+            : lines.map((p) => <p key={p.slice(0, 40)}>{p}</p>)}
+        </div>
+      </section>
+
+      <section className="glass p-5">
+        <h2 className="display text-2xl">Weather</h2>
+        {weather?.indoor ? (
+          <p className="mt-2 text-sm"><Stat id="weather" inline value="Indoor" detail={weather.note} /> · {weather.venue}</p>
+        ) : weather?.tempMaxF != null ? (
+          <p className="mt-2 text-sm">
+            <Stat id="weather" inline value={`${weather.tempMaxF}°F high`} detail={weather.note || weather.method} />
+            {weather.tempMinF != null ? `, low ${weather.tempMinF}°F` : ""}
+            {weather.windMph != null ? `, wind ${weather.windMph} mph` : ""}
+            {weather.precipPct != null ? `, precip chance ${weather.precipPct}%` : ""}
+            . {weather.method === "forecast" ? "Open-Meteo forecast." : "Open-Meteo climate normal."} {weather.venue}.
+          </p>
+        ) : cached?.daily?.time ? (
+          <p className="mt-2 text-sm text-muted">
+            Live weather did not return. Snapshot from {cached.fetchedAt}: highs {cached.daily.temperature_2m_max?.map((n) => `${n}°C`).join(", ")} at {cached.venue}.
+          </p>
+        ) : (
+          <p className="mt-2 text-sm text-muted">{weather?.note || "No weather."}</p>
+        )}
+        {next.weather?.temp ? <p className="mt-2 text-xs text-muted">ESPN’s game object also lists a temperature of {String(next.weather.temp)}.</p> : null}
+      </section>
+
+      {ai ? (
+        <section className="text-sm text-muted">
+          <h2 className="text-ink">Facts the template would have used</h2>
+          <ul className="mt-2 list-disc pl-5">
+            {lines.map((p) => (
+              <li key={p.slice(0, 30)}>{p}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </div>
+  );
+}
